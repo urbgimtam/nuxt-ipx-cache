@@ -1,6 +1,6 @@
 import defu from 'defu';
 
-import { addServerImports, addServerPlugin, createResolver, defineNuxtModule } from '@nuxt/kit';
+import { addServerHandler, addServerImports, createResolver, defineNuxtModule } from '@nuxt/kit';
 
 export interface ModuleOptions {
   /** Max cache age in seconds before getting deleted from disk. (default 1 day) */
@@ -30,15 +30,22 @@ export default defineNuxtModule<ModuleOptions>({
     const config = nuxt.options.runtimeConfig;
     config.ipxCache = defu((config.ipxCache ??= <typeof config.ipxCache>{ ...opts }), opts);
 
+    const normalizedPrefix = (opts.ipxPrefix || '/_ipx').replace(/\/+$/, '');
+
     nuxt.options.routeRules = <typeof nuxt.options.routeRules>defu(nuxt.options.routeRules, {
-      [`${opts.ipxPrefix}/**`]: {
+      [`${normalizedPrefix}/**`]: {
         swr: false,
         cache: false,
-        headers: { 'cache-control': `public, max-age=${opts.maxAge}, no-transform` },
+        headers: {
+          'cache-control': `public, max-age=${opts.maxAge}, s-maxage=${opts.maxAge}, no-transform`,
+        },
       },
     });
 
-    addServerPlugin(resolve('./runtime/server/plugin'));
+    addServerHandler({
+      middleware: true,
+      handler: resolve('./runtime/server/middleware'),
+    });
     addServerImports([{ name: 'createIPXCache', from: resolve('./runtime/server/cache') }]);
   },
 });
