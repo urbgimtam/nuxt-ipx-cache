@@ -11,6 +11,32 @@ export interface ModuleOptions {
   ipxPrefix?: string;
 }
 
+interface IPXRuntimeStorageConfig {
+  maxAge?: number;
+  ignoreCacheControl?: boolean;
+  [key: string]: unknown;
+}
+
+interface IPXRuntimeConfig {
+  maxAge?: number;
+  fs?: IPXRuntimeStorageConfig | false;
+  http?: IPXRuntimeStorageConfig | false;
+  [key: string]: unknown;
+}
+
+function applyIPXCacheOverride(ipxConfig: unknown, maxAge: number): void {
+  if (!ipxConfig || typeof ipxConfig !== 'object') return;
+  const target = ipxConfig as IPXRuntimeConfig;
+  target.maxAge = maxAge;
+  if (target.fs && typeof target.fs === 'object') {
+    target.fs.maxAge = maxAge;
+  }
+  if (target.http && typeof target.http === 'object') {
+    target.http.maxAge = maxAge;
+    target.http.ignoreCacheControl = true;
+  }
+}
+
 export default defineNuxtModule<ModuleOptions>({
   meta: {
     name: 'ipx-cache',
@@ -30,16 +56,26 @@ export default defineNuxtModule<ModuleOptions>({
     const config = nuxt.options.runtimeConfig;
     config.ipxCache = defu((config.ipxCache ??= <typeof config.ipxCache>{ ...opts }), opts);
 
-    const normalizedPrefix = (opts.ipxPrefix || '/_ipx').replace(/\/+$/, '');
+    const resolvedMaxAge = Number(config.ipxCache.maxAge ?? opts.maxAge);
+    const resolvedPrefix = config.ipxCache.ipxPrefix || opts.ipxPrefix || '/_ipx';
+    const normalizedPrefix = resolvedPrefix.replace(/\/+$/, '');
 
     nuxt.options.routeRules = <typeof nuxt.options.routeRules>defu(nuxt.options.routeRules, {
       [`${normalizedPrefix}/**`]: {
         swr: false,
         cache: false,
         headers: {
-          'cache-control': `public, max-age=${opts.maxAge}, s-maxage=${opts.maxAge}, no-transform`,
+          'cache-control': `public, max-age=${resolvedMaxAge}, s-maxage=${resolvedMaxAge}, no-transform`,
         },
       },
+    });
+
+    nuxt.hook('modules:done', () => {
+      nuxt.hook('nitro:init', (nitro) => {
+        applyIPXCacheOverride(nitro.options.runtimeConfig?.ipx, resolvedMaxAge);
+        const internalConfig = (nitro.options as { _config?: { runtimeConfig?: { ipx?: unknown } } })._config;
+        applyIPXCacheOverride(internalConfig?.runtimeConfig?.ipx, resolvedMaxAge);
+      });
     });
 
     addServerHandler({

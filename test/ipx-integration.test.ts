@@ -42,6 +42,8 @@ describe('ipx integration', async () => {
     });
     expect(res304.status).toBe(304);
     expect(res304.headers.get('cache-status')).toBe('HIT');
+    expect(res304.headers.get('cache-control')).toBe('public, max-age=120, s-maxage=120, no-transform');
+    expect(res304.headers.get('cache-control')).toBe('public, max-age=120, s-maxage=120, no-transform');
 
     const resPurge = await e2eFetch('/_ipx/f_webp&w_10/pixel.png', {
       headers: { 'cache-control': 'ipx-purge' },

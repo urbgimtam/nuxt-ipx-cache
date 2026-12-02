@@ -14,7 +14,9 @@ import {
 } from 'h3';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
+import { createIPXCache } from '../src/runtime/server/cache';
 import { createIPXCacheMiddleware } from '../src/runtime/server/handler';
+import { processPath } from '../src/runtime/utils/path';
 
 async function startTestServer(downstreamHandler: EventHandler, maxAge = 60, cacheDir: string) {
   const app = createApp();
@@ -342,5 +344,51 @@ describe('createIPXCacheMiddleware', () => {
     expect(existsSync(join(dirname(cacheDir), 'escaped-raw.png'))).toBe(false);
     const entries = await readdir(cacheDir);
     expect(entries).toContain('_hashed');
+  });
+
+  it('overrides stale disk cache-control on HIT and downstream 304 MISS responses with configured maxAge', async () => {
+    const store = createIPXCache(cacheDir, 45);
+    const key = processPath('/_ipx/', '/_ipx/w_10/stale.png');
+    await store.set(key, {
+      data: Buffer.from('cached-image'),
+      meta: {
+        etag: '"stale-etag"',
+        'content-type': 'image/webp',
+        'cache-control': 'max-age=300, public, s-maxage=300',
+        expires: new Date(Date.now() + 45_000).toUTCString(),
+      },
+    });
+
+    const { server, baseUrl } = await startTestServer(
+      defineEventHandler((event) => {
+        event.node.res.writeHead(304, '', [
+          'cache-control',
+          'max-age=300, public, s-maxage=300',
+          'etag',
+          '"miss-304"',
+        ]);
+        event.node.res.end();
+      }),
+      45,
+      cacheDir
+    );
+    activeServer = server;
+
+    const hit200 = await fetch(`${baseUrl}/_ipx/w_10/stale.png`);
+    expect(hit200.status).toBe(200);
+    expect(hit200.headers.get('cache-status')).toBe('HIT');
+    expect(hit200.headers.get('cache-control')).toBe('public, max-age=45, s-maxage=45, no-transform');
+
+    const hit304 = await fetch(`${baseUrl}/_ipx/w_10/stale.png`, {
+      headers: { 'if-none-match': '"stale-etag"' },
+    });
+    expect(hit304.status).toBe(304);
+    expect(hit304.headers.get('cache-status')).toBe('HIT');
+    expect(hit304.headers.get('cache-control')).toBe('public, max-age=45, s-maxage=45, no-transform');
+
+    const miss304 = await fetch(`${baseUrl}/_ipx/w_10/uncached-304.png`);
+    expect(miss304.status).toBe(304);
+    expect(miss304.headers.get('cache-status')).toBe('MISS');
+    expect(miss304.headers.get('cache-control')).toBe('public, max-age=45, s-maxage=45, no-transform');
   });
 });

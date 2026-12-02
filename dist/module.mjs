@@ -1,6 +1,18 @@
 import defu from 'defu';
 import { defineNuxtModule, createResolver, addServerHandler, addServerImports } from '@nuxt/kit';
 
+function applyIPXCacheOverride(ipxConfig, maxAge) {
+  if (!ipxConfig || typeof ipxConfig !== "object") return;
+  const target = ipxConfig;
+  target.maxAge = maxAge;
+  if (target.fs && typeof target.fs === "object") {
+    target.fs.maxAge = maxAge;
+  }
+  if (target.http && typeof target.http === "object") {
+    target.http.maxAge = maxAge;
+    target.http.ignoreCacheControl = true;
+  }
+}
 const module$1 = defineNuxtModule({
   meta: {
     name: "ipx-cache",
@@ -16,15 +28,24 @@ const module$1 = defineNuxtModule({
     const { resolve } = createResolver(import.meta.url);
     const config = nuxt.options.runtimeConfig;
     config.ipxCache = defu(config.ipxCache ??= { ...opts }, opts);
-    const normalizedPrefix = (opts.ipxPrefix || "/_ipx").replace(/\/+$/, "");
+    const resolvedMaxAge = Number(config.ipxCache.maxAge ?? opts.maxAge);
+    const resolvedPrefix = config.ipxCache.ipxPrefix || opts.ipxPrefix || "/_ipx";
+    const normalizedPrefix = resolvedPrefix.replace(/\/+$/, "");
     nuxt.options.routeRules = defu(nuxt.options.routeRules, {
       [`${normalizedPrefix}/**`]: {
         swr: false,
         cache: false,
         headers: {
-          "cache-control": `public, max-age=${opts.maxAge}, s-maxage=${opts.maxAge}, no-transform`
+          "cache-control": `public, max-age=${resolvedMaxAge}, s-maxage=${resolvedMaxAge}, no-transform`
         }
       }
+    });
+    nuxt.hook("modules:done", () => {
+      nuxt.hook("nitro:init", (nitro) => {
+        applyIPXCacheOverride(nitro.options.runtimeConfig?.ipx, resolvedMaxAge);
+        const internalConfig = nitro.options._config;
+        applyIPXCacheOverride(internalConfig?.runtimeConfig?.ipx, resolvedMaxAge);
+      });
     });
     addServerHandler({
       middleware: true,

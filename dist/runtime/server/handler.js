@@ -37,9 +37,10 @@ function buildDefinedHeaders(headers) {
   return result;
 }
 export function createIPXCacheMiddleware(config, existingStore) {
+  const maxAge = Number(config.maxAge);
   const ipxPrefix = `${config.ipxPrefix.replace(/\/+$/, "")}/`;
-  const cacheStore = existingStore ?? createIPXCache(config.cacheDir, config.maxAge);
-  const cacheControl = `public, max-age=${config.maxAge}, s-maxage=${config.maxAge}, no-transform`;
+  const cacheStore = existingStore ?? createIPXCache(config.cacheDir, maxAge);
+  const cacheControl = `public, max-age=${maxAge}, s-maxage=${maxAge}, no-transform`;
   return defineEventHandler(async (evt) => {
     if (!evt.path.startsWith(ipxPrefix) || evt.method !== "GET" && evt.method !== "HEAD") {
       return;
@@ -48,14 +49,13 @@ export function createIPXCacheMiddleware(config, existingStore) {
     if (!getHeader(evt, "cache-control")?.includes("ipx-purge")) {
       const cached = await cacheStore.get(reqUrl);
       if (cached) {
-        const effectiveCacheControl = cached.meta["cache-control"] || cacheControl;
         if (matchesIfNoneMatch(getHeader(evt, "if-none-match"), cached.meta.etag)) {
           setHeaders(
             evt,
             buildDefinedHeaders({
               etag: cached.meta.etag,
               expires: cached.meta.expires,
-              "cache-control": effectiveCacheControl,
+              "cache-control": cacheControl,
               "last-modified": cached.meta["last-modified"],
               "cache-status": "HIT"
             })
@@ -66,7 +66,7 @@ export function createIPXCacheMiddleware(config, existingStore) {
           evt,
           buildDefinedHeaders({
             ...cached.meta,
-            "cache-control": effectiveCacheControl,
+            "cache-control": cacheControl,
             "content-length": cached.data.byteLength.toString(),
             "cache-status": "HIT"
           })
@@ -84,8 +84,8 @@ export function createIPXCacheMiddleware(config, existingStore) {
     const applyMissHeaders = () => {
       if (headersApplied || originalRes.headersSent) return;
       headersApplied = true;
-      if (originalRes.statusCode === 200) {
-        missExpires = new Date(Date.now() + config.maxAge * 1e3).toUTCString();
+      if (originalRes.statusCode === 200 || originalRes.statusCode === 304) {
+        missExpires = new Date(Date.now() + maxAge * 1e3).toUTCString();
         setHeaders(evt, {
           expires: missExpires,
           "cache-control": cacheControl,
@@ -103,6 +103,7 @@ export function createIPXCacheMiddleware(config, existingStore) {
       const updatedRest = [...rest];
       const headersIdx = updatedRest.findIndex((arg) => arg !== null && typeof arg === "object");
       const headersArg = headersIdx >= 0 ? updatedRest[headersIdx] : void 0;
+      const shouldOverrideCacheHeaders = statusCode === 200 || statusCode === 304;
       if (Array.isArray(headersArg)) {
         const filteredHeaders = [];
         for (let i = 0; i < headersArg.length; i += 2) {
@@ -110,7 +111,7 @@ export function createIPXCacheMiddleware(config, existingStore) {
           const val = headersArg[i + 1];
           const lowerKey = key.toLowerCase();
           writeHeadHeaders[lowerKey] = val === void 0 ? void 0 : String(val);
-          if (statusCode === 200 && (lowerKey === "cache-control" || lowerKey === "expires" || lowerKey === "cache-status")) {
+          if (shouldOverrideCacheHeaders && (lowerKey === "cache-control" || lowerKey === "expires" || lowerKey === "cache-status")) {
             continue;
           }
           if (val !== void 0) {
@@ -123,7 +124,7 @@ export function createIPXCacheMiddleware(config, existingStore) {
         for (const [key, val] of Object.entries(headersArg)) {
           const lowerKey = key.toLowerCase();
           writeHeadHeaders[lowerKey] = val;
-          if (statusCode === 200 && (lowerKey === "cache-control" || lowerKey === "expires" || lowerKey === "cache-status")) {
+          if (shouldOverrideCacheHeaders && (lowerKey === "cache-control" || lowerKey === "expires" || lowerKey === "cache-status")) {
             continue;
           }
           clonedHeaders[key] = val;
@@ -156,7 +157,7 @@ export function createIPXCacheMiddleware(config, existingStore) {
             const originHead = originalRes.getHeaders();
             const meta = {
               etag: originHead["etag"] ?? writeHeadHeaders["etag"],
-              expires: missExpires || new Date(Date.now() + config.maxAge * 1e3).toUTCString(),
+              expires: missExpires || new Date(Date.now() + maxAge * 1e3).toUTCString(),
               "content-type": originHead["content-type"] ?? writeHeadHeaders["content-type"],
               "cache-control": cacheControl,
               "last-modified": originHead["last-modified"] ?? writeHeadHeaders["last-modified"],
