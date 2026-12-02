@@ -1,0 +1,12 @@
+{
+  "name": "ipx-cache",
+  "configKey": "ipxCache",
+  "compatibility": {
+    "nuxt": "^3.x || ^4.x"
+  },
+  "version": "1.1.2",
+  "builder": {
+    "@nuxt/module-builder": "1.0.3",
+    "unbuild": "unknown"
+  }
+}
